@@ -251,11 +251,18 @@ class TranslationSetting(QDialog):
         merge_layout.addWidget(QLabel(_(
             'The number of characters to translate at once.')))
         merge_layout.addStretch(1)
+        merge_layout.addWidget(QLabel(_('Alignment tolerance')))
+        self.merge_tolerance = QSpinBox()
+        self.merge_tolerance.setRange(0, 100)
+        self.merge_tolerance.setSuffix('%')
+        merge_layout.addWidget(self.merge_tolerance)
         layout.addWidget(merge_group)
 
         self.disable_wheel_event(self.merge_length)
+        self.disable_wheel_event(self.merge_tolerance)
 
         self.merge_length.setValue(self.config.get('merge_length'))
+        self.merge_tolerance.setValue(self.config.get('merge_tolerance'))
         merge_enabled.setChecked(self.config.get('merge_enabled'))
         merge_enabled.clicked.connect(
             lambda checked: self.config.update(merge_enabled=checked))
@@ -1259,6 +1266,7 @@ class TranslationSetting(QDialog):
 
         # Merge length
         self.config.update(merge_length=self.merge_length.value())
+        self.config.update(merge_tolerance=self.merge_tolerance.value())
 
         # Proxy setting
         proxy_setting = self.config.get('proxy_setting') or {}

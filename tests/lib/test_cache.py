@@ -52,6 +52,29 @@ class TestParagraph(unittest.TestCase):
         self.paragraph.translation = 'A\n\nB'
         self.assertFalse(self.paragraph.is_alignment('\n\n'))
 
+    def test_is_alignment_with_tolerance(self):
+        # 10 segments in the original, 9 in the translation: the deviation
+        # is exactly 10% of the original count.
+        self.paragraph.original = '\n\n'.join('abcde' + str(i) for i in
+                                              range(10))
+        self.paragraph.translation = '\n\n'.join(
+            'ABCDE' + str(i) for i in range(9))
+        self.assertTrue(self.paragraph.is_alignment('\n\n', tolerance=10))
+
+        # The deviation exceeds the tolerance.
+        self.paragraph.translation = '\n\n'.join(
+            'ABCDE' + str(i) for i in range(8))
+        self.assertFalse(self.paragraph.is_alignment('\n\n', tolerance=10))
+
+        # Zero tolerance keeps the strict behavior.
+        self.paragraph.translation = '\n\n'.join(
+            'ABCDE' + str(i) for i in range(9))
+        self.assertFalse(self.paragraph.is_alignment('\n\n', tolerance=0))
+
+        # Empty translations are always aligned regardless of tolerance.
+        self.paragraph.translation = None
+        self.assertTrue(self.paragraph.is_alignment('\n\n', tolerance=10))
+
     def test_do_alignment(self):
         # Test with empty translation
         self.paragraph.translation = None

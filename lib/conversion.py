@@ -214,6 +214,8 @@ def convert_item(
     cache.set_info('engine_name', translator.name)
     cache.set_info('target_lang', target_lang)
     cache.set_info('merge_length', merge_length)
+    cache.set_info(
+        'merge_tolerance', str(get_config().get('merge_tolerance')))
     cache.set_info('plugin_version', EbookTranslator.__version__)
     cache.set_info('calibre_version', __version__)
 

@@ -381,6 +381,7 @@ class AdvancedTranslation(QDialog):
         self.current_engine = get_engine_class()
         self.cache = None
         self.merge_enabled = False
+        self.merge_tolerance = 10
 
         self.progress_step = 0
         self.translate_all = False
@@ -446,6 +447,8 @@ class AdvancedTranslation(QDialog):
             self.cache = get_cache(cache_id)
             merge_length = self.cache.get_info('merge_length') or 0
             self.merge_enabled = int(merge_length) > 0
+            self.merge_tolerance = int(
+                self.cache.get_info('merge_tolerance') or 10)
             paragraphs = self.cache.all_paragraphs()
             if len(paragraphs) < 1:
                 self.alert.pop(

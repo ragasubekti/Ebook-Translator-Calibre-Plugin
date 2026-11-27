@@ -44,6 +44,7 @@ defaults: dict[str, Any] = {
     'glossary_path': None,
     'merge_enabled': False,
     'merge_length': 1800,
+    'merge_tolerance': 10,
     'ebook_metadata': {},
     'search_paths': [],
 }

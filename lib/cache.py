@@ -43,13 +43,22 @@ class Paragraph:
             return json.loads(self.attributes)
         return {}
 
-    def is_alignment(self, separator: str) -> bool:
+    def is_alignment(self, separator: str, tolerance: int = 0) -> bool:
         if self.translation is None or self.translation.strip() == '':
             return True
         pattern = re.compile(separator)
         count_original = len(pattern.split(self.original.strip()))
         count_translation = len(pattern.split(self.translation.strip()))
-        return count_original == count_translation
+        if count_original == count_translation:
+            return True
+        # The source is not clean when merging to translate, so allow a
+        # line deviation within the tolerance percentage of the original
+        # count to still count as aligned.
+        if tolerance > 0 and count_original > 0:
+            return (
+                abs(count_original - count_translation)
+                <= count_original * tolerance / 100)
+        return False
 
     def do_aligment(self, separator: str) -> None:
         """Verify alignment status if the translation is misaligned."""
