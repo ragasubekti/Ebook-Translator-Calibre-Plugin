@@ -1,3 +1,21 @@
+## v2.4.3
+
+Added features and fixed bugs as follows:
+
+1. feat: Update DeepL Free translation engine.
+2. feat: Add German, Vietnamese and Hebrew UI translations. Update French translation.
+3. fix: Fix list extraction, stream parsing, batch rows and newer Claude/DeepSeek models.
+4. fix: Handle default thinking on Claude 5 models. Credit to @lazydao.
+5. fix: Replace the retired default Claude model and default the Gemini engine to gemini-3.5-flash-lite.
+6. fix: Preserve numbers when condensing repeated characters.
+7. fix: Decode gcloud output with errors='replace'.
+8. fix: Tolerate SSE lines without a space after "data:".
+9. fix: Detect letters in non-Latin scripts for metadata.
+10. fix: Write translated SRT subtitles as UTF-8.
+11. All Bug fixes and feature enhancements. (3a04deb...3943b91)
+
+---
+
 ## v2.4.2
 
 1. feat: Move cache path from temp to a persistent folder. Credit to @Sansui233.
