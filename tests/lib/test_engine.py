@@ -149,17 +149,16 @@ class TestBase(unittest.TestCase):
 
         self.assertTrue(self.translator.rotate_api_key())
         self.assertEqual('b', self.translator.api_key)
-        self.assertEqual(['c'], self.translator.api_keys)
+        self.assertEqual(['c', 'a'], self.translator.api_keys)
 
+        # The keys rotate circularly, wrapping back to the first key.
         self.assertTrue(self.translator.rotate_api_key())
         self.assertEqual('c', self.translator.api_key)
-        self.assertEqual([], self.translator.api_keys)
+        self.assertTrue(self.translator.rotate_api_key())
+        self.assertEqual('a', self.translator.api_key)
 
-        # The rotated key is not marked bad; it works again once the rate
-        # limit window passes.
+        # The rotated keys are never marked bad.
         self.assertEqual([], self.translator.bad_api_keys)
-        self.assertFalse(self.translator.rotate_api_key())
-        self.assertEqual('c', self.translator.api_key)
 
     def test_rotate_api_key_without_need_api_key(self):
         self.translator.need_api_key = False
@@ -182,6 +181,26 @@ class TestBase(unittest.TestCase):
         self.assertEqual('c', self.translator.api_key)
         self.assertEqual(3, mock_request.call_count)
         self.assertEqual([], self.translator.bad_api_keys)
+
+    @patch(module_name + '.base.request')
+    def test_translate_rate_limit_wraps_to_first_key(self, mock_request):
+        self.translator.api_key = 'a'
+        self.translator.api_keys = ['b', 'c']
+        # Every key is tried once per call; the second call rotates from
+        # where the first one stopped, wrapping back to the first key.
+        mock_request.side_effect = [
+            Exception('HTTP Error 429: Too Many Requests')] * 4 + [
+            '{"text": "你好世界"}']
+
+        self.assertRaises(
+            UnexpectedResult, self.translator.translate, 'Hello World')
+        self.assertEqual('c', self.translator.api_key)
+        self.assertEqual(3, mock_request.call_count)
+
+        self.assertEqual(
+            '{"text": "你好世界"}', self.translator.translate('Hello World'))
+        self.assertEqual('a', self.translator.api_key)
+        self.assertEqual(5, mock_request.call_count)
 
     @patch(module_name + '.base.request')
     def test_translate_rate_limit_without_keys_left(self, mock_request):

@@ -126,9 +126,11 @@ class Base:
         return False
 
     def rotate_api_key(self):
-        """Move to the next API key without invalidating the current one; a
-        rate limited key works again once its limit window passes."""
+        """Cycle to the next API key without invalidating the current one; a
+        rate limited key works again once its limit window passes, so the
+        keys are rotated circularly instead of being consumed."""
         if self.need_api_key and len(self.api_keys) > 0:
+            self.api_keys.append(self.api_key)
             self.api_key = self.api_keys.pop(0)
             return True
         return False
@@ -212,7 +214,7 @@ class Base:
     def _is_auto_lang(self):
         return self._get_source_code() == 'auto'
 
-    def translate(self, content):
+    def translate(self, content, rotated=0):
         response = None
         try:
             params = {
@@ -240,13 +242,16 @@ class Base:
             if not self.stream and isinstance(response, str):
                 error_message += '\n\n' + response
             # Rotate to the next API key when the service rate limits the
-            # current one; the rotated key remains valid for later use.
-            if self.is_rate_limited(error_message) and self.rotate_api_key():
+            # current one; every key is tried once before falling back to
+            # the retry interval, and the next call starts from where the
+            # rotation left off, wrapping around to the first key.
+            if self.is_rate_limited(error_message) and \
+                    rotated < len(self.api_keys) and self.rotate_api_key():
                 log.debug('Rate limited; rotated to the next API key.')
-                return self.translate(content)
+                return self.translate(content, rotated + 1)
             # Swap a valid API key if necessary.
             if self.need_swap_api_key(error_message) and self.swap_api_key():
-                return self.translate(content)
+                return self.translate(content, rotated)
             raise UnexpectedResult(
                 _('Can not parse returned response. Raw data: {}')
                 .format('\n\n' + error_message))
