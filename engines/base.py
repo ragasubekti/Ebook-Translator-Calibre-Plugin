@@ -1,6 +1,7 @@
 import re
 import socket
 import os.path
+import threading
 from typing import Any
 
 from mechanize import HTTPError
@@ -59,6 +60,10 @@ class Base:
         self.api_keys: list = self.config.get('api_keys', [])[:]
         self.bad_api_keys = []
         self.api_key = self.get_api_key()
+        # Guards the check-and-rotate of the shared API key, so that the
+        # concurrent workers rotate it in step instead of trampling each
+        # other's rotation.
+        self.api_key_lock = threading.Lock()
 
         concurrency_limit = self.config.get('concurrency_limit')
         if concurrency_limit is not None:
@@ -215,6 +220,9 @@ class Base:
         return self._get_source_code() == 'auto'
 
     def translate(self, content, rotated=0):
+        # The key this request started with; the shared api_key may be
+        # rotated by another worker while this one is in flight.
+        used_key = self.api_key
         response = None
         try:
             params = {
@@ -242,13 +250,24 @@ class Base:
             if not self.stream and isinstance(response, str):
                 error_message += '\n\n' + response
             # Rotate to the next API key when the service rate limits the
-            # current one; every key is tried once before falling back to
-            # the retry interval, and the next call starts from where the
-            # rotation left off, wrapping around to the first key.
+            # current one. Only the workers hitting the limit on the key
+            # they actually used may advance the rotation, so the shared
+            # key stays pinned until it is really rejected; everyone else
+            # follows the key that has already been rotated to. Every key
+            # gets one try per request before the retry interval applies.
             if self.is_rate_limited(error_message) and \
-                    rotated < len(self.api_keys) and self.rotate_api_key():
-                log.debug('Rate limited; rotated to the next API key.')
-                return self.translate(content, rotated + 1)
+                    rotated < len(self.api_keys):
+                follow = False
+                with self.api_key_lock:
+                    if self.api_key == used_key:
+                        if self.rotate_api_key():
+                            log.debug(
+                                'Rate limited; rotated to the next API key.')
+                            follow = True
+                    else:
+                        follow = True
+                if follow:
+                    return self.translate(content, rotated + 1)
             # Swap a valid API key if necessary.
             if self.need_swap_api_key(error_message) and self.swap_api_key():
                 return self.translate(content, rotated)

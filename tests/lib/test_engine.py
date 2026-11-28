@@ -1,6 +1,7 @@
 import io
 import re
 import json
+import threading
 import unittest
 from pathlib import Path
 from http.client import IncompleteRead
@@ -213,6 +214,57 @@ class TestBase(unittest.TestCase):
         self.assertRaises(
             UnexpectedResult, self.translator.translate, 'Hello World')
         self.assertEqual(1, mock_request.call_count)
+        self.assertEqual([], self.translator.bad_api_keys)
+
+    @patch(module_name + '.base.request')
+    def test_translate_rate_limit_pins_one_key_per_worker(self, mock_request):
+        """Concurrent workers all use the first key until it is rate
+        limited, and then move to the next key together; the limited key
+        must not come back while the next one still works."""
+        self.translator.api_key = 'a'
+        self.translator.api_keys = ['b']
+        self.translator.get_headers = lambda: {
+            'Authorization': 'Bearer %s' % self.translator.api_key}
+
+        lock = threading.Lock()
+        sent = []
+        a_quota = [2]  # key "a" succeeds only for its first 2 requests
+
+        def side_effect(headers, **kwargs):
+            key = headers['Authorization'].rsplit(' ', 1)[-1]
+            with lock:
+                sent.append(key)
+                if key == 'a':
+                    a_quota[0] -= 1
+            if key == 'a' and a_quota[0] < 0:
+                raise Exception('HTTP Error 429: Too Many Requests')
+            return '{"text": "你好"}'
+
+        mock_request.side_effect = side_effect
+
+        errors = []
+        barrier = threading.Barrier(4)
+
+        def worker():
+            barrier.wait()
+            for _ in range(5):
+                try:
+                    self.translator.translate('Hello World')
+                except Exception as e:
+                    errors.append(e)
+
+        threads = [threading.Thread(target=worker) for _ in range(4)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+        self.assertEqual([], errors)
+        # The rotation took effect on the first request of key "b"; after
+        # that, no worker may send another request on key "a".
+        first_b = sent.index('b')
+        self.assertNotIn('a', sent[first_b:])
+        self.assertEqual('b', self.translator.api_key)
         self.assertEqual([], self.translator.bad_api_keys)
 
     def test_swap_api_key_in_bad_keys(self):
