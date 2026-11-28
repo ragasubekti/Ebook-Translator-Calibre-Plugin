@@ -204,22 +204,24 @@ class TranslationWorker(QObject):
         """:fresh: retranslate all paragraphs."""
         self.on_working = True
         self.start.emit()
-        translator = get_translator(self.engine_class)
-        translator.set_source_lang(self.source_lang)
-        translator.set_target_lang(self.target_lang)
-        translation = get_translation(translator)
-        translation.set_fresh(fresh)
-        translation.set_logging(
-            lambda text, error=False: self.logging.emit(text, error))
-        translation.set_streaming(self.streaming.emit)
-        translation.set_callback(self.callback.emit)
-        translation.set_cancel_request(self.cancel_request)
-        translation.handle(paragraphs)
-        self.on_working = False
-        self.finished.emit()
-        if self.need_close:
-            time.sleep(0.5)
-            self.close.emit(0)
+        try:
+            translator = get_translator(self.engine_class)
+            translator.set_source_lang(self.source_lang)
+            translator.set_target_lang(self.target_lang)
+            translation = get_translation(translator)
+            translation.set_fresh(fresh)
+            translation.set_logging(
+                lambda text, error=False: self.logging.emit(text, error))
+            translation.set_streaming(self.streaming.emit)
+            translation.set_callback(self.callback.emit)
+            translation.set_cancel_request(self.cancel_request)
+            translation.handle(paragraphs)
+        finally:
+            self.on_working = False
+            self.finished.emit()
+            if self.need_close:
+                time.sleep(0.5)
+                self.close.emit(0)
 
 
 class CreateTranslationProject(QDialog):
@@ -762,7 +764,9 @@ class AdvancedTranslation(QDialog):
         batch_translation.clicked.connect(start_batch_translation)
 
         def item_selection_changed():
-            disabled = self.table.selected_count() < 1
+            # Hidden rows (e.g. filtered out) are not translatable, so the
+            # effective selection is what counts here.
+            disabled = len(self.table.get_selected_paragraphs()) < 1
             delete_button.setDisabled(disabled)
             translate_selected.setDisabled(disabled)
         item_selection_changed()
@@ -796,6 +800,7 @@ class AdvancedTranslation(QDialog):
         def working_finished():
             stack.setCurrentWidget(action_widget)
             action_widget.setDisabled(False)
+            item_selection_changed()
         self.trans_worker.finished.connect(working_finished)
 
         return stack
@@ -1227,6 +1232,10 @@ class AdvancedTranslation(QDialog):
         is_fresh = len(paragraphs) < 1
         if is_fresh:
             paragraphs = self.table.get_selected_paragraphs(False, True)
+        if len(paragraphs) < 1:
+            return self.alert.pop(
+                _('There is no content that needs to be translated.'),
+                'warning')
         self.progress_step = self.get_progress_step(len(paragraphs))
         if not self.translate_all:
             message = _(
@@ -1238,6 +1247,9 @@ class AdvancedTranslation(QDialog):
 
     def translate_selected_paragraph(self):
         paragraphs = self.table.get_selected_paragraphs()
+        if len(paragraphs) < 1:
+            return self.alert.pop(
+                _('Please select the paragraphs to translate.'), 'warning')
         # Consider selecting all paragraphs as translating all.
         if len(paragraphs) == self.table.rowCount():
             self.translate_all_paragraphs()
