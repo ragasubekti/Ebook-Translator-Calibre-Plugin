@@ -191,6 +191,7 @@ class TestTranslation(unittest.TestCase):
     def test_translate_text_retry_failed_translation(self, mock_time, mock_te):
         mock_te.return_value = 'test error trackback'
         self.translation.translator.match_error.return_value = False
+        self.translation.translator.is_rate_limited.return_value = False
         self.translation.translator.translate.side_effect = Exception(
             'network error')
         self.translation.log = self.log
@@ -217,6 +218,34 @@ class TestTranslation(unittest.TestCase):
         mock_time.sleep.assert_has_calls([
             call(5), call(10), call(15), call(20), call(25)])
         self.assertEqual(6, self.translation.abort_count)
+
+    @patch.object(Translation, 'need_stop', lambda self: False)
+    @patch(f'{module_name}.traceback_error')
+    @patch(f'{module_name}.time')
+    def test_translate_text_rate_limit_wait(self, mock_time, mock_te):
+        mock_te.return_value = 'test error trackback'
+        self.translator.rate_limit_wait = 30
+        self.translator.is_rate_limited.return_value = True
+        self.translator.match_error.return_value = False
+        self.translator.translate.side_effect = Exception(
+            'HTTP Error 429: Too Many Requests')
+        self.translation.log = self.log
+        self.translation.cancel_request = self.cancel_request
+        self.translator.request_attempt = 2
+
+        with self.assertRaises(TranslationFailed):
+            self.translation.translate_text(0, 'text')
+
+        log_text = (
+            '══════════════════════════════════════\n'
+            'Row: 0\n'
+            'Original: text\n'
+            '┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈\n'
+            'Status: Failed 1 times / Sleeping for 30 seconds\n'
+            '┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈\n'
+            'Error: test error trackback')
+        self.log.assert_any_call(log_text, True)
+        mock_time.sleep.assert_has_calls([call(30), call(30)])
 
     def test_translate_cancel_due_to_fatal_error(self):
         pass

@@ -42,6 +42,9 @@ class Base:
     request_attempt: int = 3
     request_timeout: float = 10.0
     max_error_count: int = 10
+    # Seconds to wait before a retry after a rate limit (429) rejection; 0
+    # keeps the default retry interval.
+    rate_limit_wait: float = 0.0
 
     def __init__(self):
         self.source_lang: str
@@ -136,6 +139,11 @@ class Base:
             if re.search(pattern, error_message):
                 return True
         return False
+
+    def is_rate_limited(self, error_message):
+        """Whether the service rejected the request for rate limiting."""
+        return re.search(
+            r'(?<![A-Za-z0-9])429(?![A-Za-z0-9])', error_message) is not None
 
     def set_search_paths(self, paths):
         self.search_paths = paths

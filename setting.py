@@ -525,7 +525,23 @@ class TranslationSetting(QDialog):
         genai_model_layout.addWidget(genai_model_input, 3)
         genai_layout.addRow(_('Model'), genai_model)
 
+        self.genai_model_filter = QLineEdit()
+        self.genai_model_filter.setPlaceholderText(_(
+            'A regular expression to filter the fetched models, '
+            'e.g. ":free$"'))
+        genai_layout.addRow(_('Model filter'), self.genai_model_filter)
+
         self.disable_wheel_event(genai_model_list)
+
+        reasoning_label = QLabel(_('Reasoning effort'))
+        reasoning_effort_list = QComboBox()
+        reasoning_effort_list.setVisible(False)
+        reasoning_label.setVisible(False)
+        self.disable_wheel_event(reasoning_effort_list)
+        genai_layout.addRow(reasoning_label, reasoning_effort_list)
+        reasoning_effort_list.currentTextChanged.connect(
+            lambda effort: self.current_engine.config.update(
+                reasoning_effort=effort))
 
         sampling_widget = QWidget()
         sampling_layout = QHBoxLayout(sampling_widget)
@@ -578,6 +594,27 @@ class TranslationSetting(QDialog):
 
         layout.addWidget(genai_group)
 
+        # Setup reasoning effort
+        def init_reasoning_efforts(*args):
+            efforts = []
+            if issubclass(self.current_engine, GenAI):
+                efforts = self.current_engine.get_reasoning_efforts(
+                    genai_model_list.currentText())
+            reasoning_effort_list.setVisible(len(efforts) > 0)
+            reasoning_label.setVisible(len(efforts) > 0)
+            if not efforts:
+                return
+            reasoning_effort_list.blockSignals(True)
+            reasoning_effort_list.clear()
+            reasoning_effort_list.addItems(efforts)
+            reasoning_effort_list.blockSignals(False)
+            effort = self.current_engine.config.get(
+                'reasoning_effort', self.current_engine.reasoning_effort)
+            # Reset an effort that the selected model does not accept.
+            if effort not in efforts:
+                effort = efforts[0]
+            reasoning_effort_list.setCurrentText(effort)
+
         # Setup genAI model
         def init_ai_models(model=None):
             if not issubclass(self.current_engine, GenAI):
@@ -609,6 +646,7 @@ class TranslationSetting(QDialog):
                 if model in models or model == _('Custom'):
                     genai_model_input.clear()
             genai_model_list.currentTextChanged.connect(init_ai_models)
+            genai_model_list.currentTextChanged.connect(init_reasoning_efforts)
         self.model_worker.finished.connect(init_ai_models)
         genai_model_input.textChanged.connect(
             lambda model: self.current_engine.config.update(
@@ -674,6 +712,9 @@ class TranslationSetting(QDialog):
             self.genai_endpoint.setText(
                 config.get('endpoint', self.current_engine.endpoint))
             self.genai_endpoint.setCursorPosition(0)
+            # Model filter
+            self.genai_model_filter.setText(
+                config.get('model_filter') or '')
             # Models
             if issubclass(self.current_engine, AzureChatgptTranslate):
                 genai_model_list.clear()
@@ -683,6 +724,8 @@ class TranslationSetting(QDialog):
                 genai_model_input.setVisible(False)
             else:
                 auto_fetch_ai_models()
+            # Reasoning effort
+            init_reasoning_efforts()
             # Sampling
             if not issubclass(self.current_engine, GeminiTranslate):
                 sampling = config.get('sampling', self.current_engine.sampling)
@@ -1318,6 +1361,12 @@ class TranslationSetting(QDialog):
                     del config['endpoint']
                 if endpoint and endpoint != self.current_engine.endpoint:
                     config.update(endpoint=endpoint)
+            # Model filter
+            model_filter = self.genai_model_filter.text().strip()
+            if 'model_filter' in config:
+                del config['model_filter']
+            if model_filter:
+                config.update(model_filter=model_filter)
         # Preferred Language
         source_lang = self.source_lang.currentText()
         if 'source_lang' in config:

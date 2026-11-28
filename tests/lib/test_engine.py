@@ -12,12 +12,15 @@ from mechanize._response import (  # type: ignore
     closeable_response as mechanize_response)
 
 from ...lib.cache import Paragraph
+from ...lib.utils import Response
 from ...engines.base import Base
 from ...lib.exception import UnexpectedResult, UnsupportedModel
 from ...engines.genai import GenAI
 from ...engines.deepl import DeeplTranslate
-from ...engines.openai import ChatgptTranslate, ChatgptBatchTranslate
+from ...engines.openai import (
+    base_endpoint, ChatgptTranslate, ChatgptBatchTranslate)
 from ...engines.microsoft import AzureChatgptTranslate
+from ...engines.nvidia import NvidiaTranslate
 from ...engines.anthropic import ClaudeTranslate
 from ...engines.google import GeminiTranslate
 from ...engines.custom import (
@@ -197,6 +200,17 @@ class TestBase(unittest.TestCase):
         self.assertFalse(self.translator.match_error(
             'HTTP Error 529: Overloaded {"request_id": "req_0140118xyz"}'))
         self.assertFalse(self.translator.match_error('Retry after 14012 ms'))
+
+    def test_is_rate_limited(self):
+        self.assertTrue(self.translator.is_rate_limited(
+            'HTTP Error 429: Too Many Requests'))
+        self.assertTrue(self.translator.is_rate_limited(
+            '{"status":429,"title":"Too Many Requests"}'))
+        # A number that only contains "429" must not match.
+        self.assertFalse(self.translator.is_rate_limited(
+            'Retry after 1429 ms'))
+        self.assertFalse(self.translator.is_rate_limited(
+            'HTTP Error 500: Server Error'))
 
     @patch(module_name + '.base.os.path.isfile')
     def test_get_external_program(self, mock_os_path_isfile):
@@ -493,6 +507,67 @@ class TestChatgptTranslate(unittest.TestCase):
             headers=self.translator.get_headers(),
             proxy_uri=self.translator.proxy_uri)
 
+    @patch(module_name + '.openai.request')
+    def test_get_models_with_prefixed_endpoint(self, mock_request):
+        # A gateway endpoint with a path prefix shares its base path.
+        mock_request.return_value = '{"data": [{"id": "free-model"}]}'
+        self.translator.endpoint = (
+            'https://ai-gateway.example.com/api/v1/chat/completions')
+
+        self.assertEqual(['free-model'], self.translator.get_models())
+        mock_request.assert_called_once_with(
+            'https://ai-gateway.example.com/api/v1/models',
+            headers=self.translator.get_headers(),
+            proxy_uri=self.translator.proxy_uri)
+
+    def test_base_endpoint(self):
+        self.assertEqual(
+            'https://api.openai.com/v1',
+            base_endpoint('https://api.openai.com/v1/chat/completions'))
+        # A path prefix must be preserved.
+        self.assertEqual(
+            'https://gateway.example.com/api/v1',
+            base_endpoint(
+                'https://gateway.example.com/api/v1/chat/completions'))
+        # Endpoints without the chat suffix keep their path as is.
+        self.assertEqual(
+            'https://gateway.example.com/api/v1',
+            base_endpoint('https://gateway.example.com/api/v1'))
+        self.assertEqual(
+            'https://gateway.example.com/api/v1',
+            base_endpoint('https://gateway.example.com/api/v1/'))
+        # A bare domain falls back to /v1.
+        self.assertEqual(
+            'https://api.openai.com/v1',
+            base_endpoint('https://api.openai.com'))
+
+    def test_filter_models(self):
+        models = [
+            'gpt-4o', 'nvidia/nemotron-3-ultra-550b-a55b:free',
+            'deepseek/deepseek-v4:free']
+        # Without a filter every fetched model is kept.
+        self.assertEqual(models, self.translator.filter_models(models))
+
+        self.translator.config.update(model_filter=':free$')
+        self.assertEqual(
+            ['nvidia/nemotron-3-ultra-550b-a55b:free',
+             'deepseek/deepseek-v4:free'],
+            self.translator.filter_models(models))
+
+    def test_get_reasoning_efforts(self):
+        self.assertEqual([], ChatgptTranslate.get_reasoning_efforts())
+        # Models served by a gateway keep the efforts of their family.
+        self.assertEqual(
+            ['none', 'low', 'high'],
+            ChatgptTranslate.get_reasoning_efforts(
+                'nvidia/nemotron-3.5-super-vl:free'))
+        self.assertEqual(
+            ['none', 'medium', 'high'],
+            ChatgptTranslate.get_reasoning_efforts(
+                'nvidia/nemotron-3-ultra-550b-a55b:free'))
+        self.assertEqual(
+            [], ChatgptTranslate.get_reasoning_efforts('deepseek-v4'))
+
     def test_get_body(self):
         model = 'gpt-4o'
         self.assertEqual(
@@ -602,7 +677,8 @@ class TestChatgptTranslate(unittest.TestCase):
 class TestChatgptBatchTranslate(unittest.TestCase):
     def setUp(self):
         self.mock_translator = Mock(ChatgptTranslate)
-        self.mock_translator.endpoint = 'https://api.openai.com/test'
+        self.mock_translator.endpoint = (
+            'https://api.openai.com/v1/chat/completions')
         self.mock_translator.proxy_uri = {}
         self.mock_headers = {
             'Content-Type': 'application/json',
@@ -735,7 +811,11 @@ class TestChatgptBatchTranslate(unittest.TestCase):
         line_2 = (
             b'{"custom_id":"def","response":{"status_code":200,"body":{'
             b'"choices": [{"message": {"content": "B"}}]}}}')
-        mock_request.return_value.read.return_value = line_1 + b'\n' + line_2
+        # The retrieve method asserts a real response object.
+        mock_response = Mock()
+        mock_response.__class__ = Response
+        mock_response.read.return_value = line_1 + b'\n' + line_2
+        mock_request.return_value = mock_response
         self.mock_translator.get_headers.return_value = {
             'Content-Type': 'application/json',
             'Authorization': 'Bearer abc',
@@ -936,6 +1016,109 @@ class TestAzureChatgptTranslate(unittest.TestCase):
             proxy_uri=None, raw_object=True)
         self.assertIsInstance(result, GeneratorType)
         self.assertEqual('你好世界！', ''.join(result))
+
+
+class TestNvidiaTranslate(unittest.TestCase):
+    def setUp(self):
+        NvidiaTranslate.set_config({'api_keys': ['a', 'b', 'c']})
+        NvidiaTranslate.lang_codes = {
+            'source': {'English': 'EN'}, 'target': {'Chinese': 'ZH'}}
+
+        self.translator = NvidiaTranslate()
+        self.translator.set_source_lang('English')
+        self.translator.set_target_lang('Chinese')
+
+    def test_created_engine(self):
+        self.assertIsInstance(self.translator, Base)
+        self.assertIsInstance(self.translator, GenAI)
+        self.assertIsInstance(self.translator, ChatgptTranslate)
+
+    def test_default_limits(self):
+        self.assertEqual(5, self.translator.concurrency_limit)
+        self.assertEqual(2.0, self.translator.request_interval)
+        self.assertEqual(120.0, self.translator.request_timeout)
+        self.assertEqual(30.0, self.translator.rate_limit_wait)
+
+    def test_default_model(self):
+        self.assertEqual(
+            'nvidia/nemotron-3.5-super-vl-120b-a12b', self.translator.model)
+
+    def test_get_models(self):
+        self.assertEqual(
+            ['nvidia/nemotron-3.5-super-vl-120b-a12b',
+             'nvidia/nemotron-3-ultra-550b-a55b'],
+            self.translator.get_models())
+
+    def test_get_reasoning_efforts(self):
+        # The classmethod is called on the class by the settings UI.
+        self.assertEqual(
+            ['none', 'low', 'high'], NvidiaTranslate.get_reasoning_efforts())
+        self.assertEqual(
+            ['none', 'low', 'high'], self.translator.get_reasoning_efforts(
+                'nvidia/nemotron-3.5-super-vl-120b-a12b'))
+        self.assertEqual(
+            ['none', 'medium', 'high'], self.translator.get_reasoning_efforts(
+                'nvidia/nemotron-3-ultra-550b-a55b'))
+        self.assertEqual(
+            ['none', 'low', 'medium', 'high'],
+            self.translator.get_reasoning_efforts('a-custom-model'))
+        # Engines without an effort option expose none, also on the class.
+        self.assertEqual([], ChatgptTranslate.get_reasoning_efforts())
+
+    def test_get_body(self):
+        # The default effort is "none" and is sent with every request.
+        body = json.loads(self.translator.get_body('test content'))
+        self.assertEqual('nvidia/nemotron-3.5-super-vl-120b-a12b',
+                         body['model'])
+        self.assertEqual('none', body['reasoning_effort'])
+
+    def test_get_body_with_effort(self):
+        for model, effort in (
+                ('nvidia/nemotron-3.5-super-vl-120b-a12b', 'low'),
+                ('nvidia/nemotron-3-ultra-550b-a55b', 'medium')):
+            with self.subTest(model=model, effort=effort):
+                self.translator.model = model
+                self.translator.reasoning_effort = effort
+                body = json.loads(self.translator.get_body('test content'))
+                self.assertEqual(effort, body['reasoning_effort'])
+
+    def test_get_body_without_effort(self):
+        # Endpoints without an effort option must not send the field.
+        translator = ChatgptTranslate()
+        translator.set_source_lang('English')
+        translator.set_target_lang('Chinese')
+        body = json.loads(translator.get_body('test content'))
+        self.assertNotIn('reasoning_effort', body)
+
+    def test_invalid_effort_falls_back(self):
+        # "low" is not supported by the ultra model, so it resets to "none".
+        NvidiaTranslate.set_config({
+            'api_keys': ['a'],
+            'model': 'nvidia/nemotron-3-ultra-550b-a55b',
+            'reasoning_effort': 'low'})
+        translator = NvidiaTranslate()
+        self.assertEqual('none', translator.reasoning_effort)
+
+    @patch(module_name + '.openai.EbookTranslator')
+    @patch(module_name + '.base.request')
+    def test_translate_stream(self, mock_request, mock_et):
+        mock_et.__version__ = '1.0.0'
+        template = b'data: {"choices":[{"delta":{"content":"%b"}}]}'
+        mock_response = Mock()
+        mock_response.readline.side_effect = [
+            template % i.encode() for i in '你好世界！'] \
+            + ['data: [DONE]'.encode()]
+        mock_request.return_value = mock_response
+        result = self.translator.translate('Hello World!')
+
+        self.assertIsInstance(result, GeneratorType)
+        self.assertEqual('你好世界！', ''.join(result))
+        kwargs = mock_request.call_args.kwargs
+        self.assertEqual(
+            'https://integrate.api.nvidia.com/v1/chat/completions',
+            kwargs['url'])
+        self.assertEqual(
+            'none', json.loads(kwargs['data'])['reasoning_effort'])
 
 
 class TestClaudeTranslate(unittest.TestCase):

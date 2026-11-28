@@ -1,5 +1,6 @@
 import io
 import json
+import re
 import uuid
 from typing import Any
 from urllib.parse import urlsplit
@@ -16,6 +17,17 @@ from .languages import google
 
 
 load_translations()  # type: ignore
+
+
+def base_endpoint(endpoint):
+    """Derive the OpenAI-compatible base endpoint. A custom endpoint may
+    carry a path prefix (e.g. https://gateway.example.com/api/v1), which
+    must be kept for the models, files, and batches endpoints."""
+    parts = urlsplit(endpoint or '', 'https')
+    base = parts.path.rstrip('/')
+    if base.endswith('/chat/completions'):
+        base = base[: -len('/chat/completions')]
+    return '%s://%s%s' % (parts.scheme, parts.netloc, base or '/v1')
 
 
 class ChatgptTranslate(GenAI):
@@ -47,10 +59,20 @@ class ChatgptTranslate(GenAI):
     temperature = 1.0
     top_p = 1.0
     stream = True
+    # reasoning_efforts stays empty unless the endpoint supports an effort
+    # option (e.g. NVIDIA); the effort is then sent with every request.
+    reasoning_efforts: list[str] = []
+    reasoning_effort: str | None = None
 
     models: list[str] = []
     # TODO: Handle the default model more appropriately.
     model: str | None = 'gpt-4o'
+    # Gateways may expose NVIDIA NIM models under other ids (e.g. with a
+    # ":free" suffix); the efforts follow the model, not the endpoint.
+    model_efforts: dict[str, list[str]] = {
+        r'nemotron-3\.5-super': ['none', 'low', 'high'],
+        r'nemotron-3-ultra': ['none', 'medium', 'high'],
+    }
 
     def __init__(self):
         super().__init__()
@@ -61,14 +83,24 @@ class ChatgptTranslate(GenAI):
         self.top_p = self.config.get('top_p', self.top_p)
         self.stream = self.config.get('stream', self.stream)
         self.model = self.config.get('model', self.model)
+        self.reasoning_effort = self.config.get(
+            'reasoning_effort', self.reasoning_effort)
 
     def get_models(self):
-        domain_name = '://'.join(urlsplit(self.endpoint or '', 'https')[:2])
-        model_endpoint = '%s/v1/models' % domain_name
         response = request(
-            model_endpoint, headers=self.get_headers(),
-            proxy_uri=self.proxy_uri)
-        return [item['id'] for item in json.loads(response).get('data')]
+            '%s/models' % base_endpoint(self.endpoint),
+            headers=self.get_headers(), proxy_uri=self.proxy_uri)
+        return self.filter_models(
+            [item['id'] for item in json.loads(response).get('data')])
+
+    def filter_models(self, models: list[str]) -> list[str]:
+        """Keep only the fetched models matching the configured pattern
+        (e.g. ":free$" to limit a gateway to its free models)."""
+        pattern = self.config.get('model_filter')
+        if not pattern:
+            return models
+        matcher = re.compile(pattern)
+        return [model for model in models if matcher.search(model)]
 
     def get_prompt(self):
         prompt = self.prompt.replace('<tlang>', self.target_lang)
@@ -101,6 +133,8 @@ class ChatgptTranslate(GenAI):
             body.update(stream=True)
         sampling_value = getattr(self, self.sampling)
         body.update({self.sampling: sampling_value})
+        if self.reasoning_effort is not None:
+            body.update(reasoning_effort=self.reasoning_effort)
         return json.dumps(body)
 
     def get_result(self, response):
@@ -191,10 +225,9 @@ class ChatgptBatchTranslate:
         self.translator = translator
         self.translator.stream = False
 
-        domain_name = '://'.join(
-            urlsplit(self.translator.endpoint, 'https')[:2])
-        self.file_endpoint = '%s/v1/files' % domain_name
-        self.batch_endpoint = '%s/v1/batches' % domain_name
+        base = base_endpoint(self.translator.endpoint)
+        self.file_endpoint = '%s/files' % base
+        self.batch_endpoint = '%s/batches' % base
 
     def _create_multipart_form_data(self, body):
         """https://www.rfc-editor.org/rfc/rfc2046#section-5.1"""

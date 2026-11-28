@@ -140,6 +140,11 @@ class Translation:
                 raise TranslationFailed('{}\n{}'.format(message, str(e)))
             retry += 1
             interval += 5
+            # Some services (e.g. NVIDIA NIM) ask for a longer cool down
+            # after rejecting a request for rate limiting.
+            if self.translator.rate_limit_wait and \
+                    self.translator.is_rate_limited(str(e)):
+                interval = self.translator.rate_limit_wait
             # Logging any errors that occur during translation.
             logged_text = text[:200] + '...' if len(text) > 200 else text
             error_messages = [
