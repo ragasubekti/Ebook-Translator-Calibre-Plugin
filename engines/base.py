@@ -125,6 +125,14 @@ class Base:
                 return True
         return False
 
+    def rotate_api_key(self):
+        """Move to the next API key without invalidating the current one; a
+        rate limited key works again once its limit window passes."""
+        if self.need_api_key and len(self.api_keys) > 0:
+            self.api_key = self.api_keys.pop(0)
+            return True
+        return False
+
     def need_swap_api_key(self, error_message):
         if self.need_api_key and len(self.api_keys) > 0 \
                 and self.match_error(error_message):
@@ -231,6 +239,11 @@ class Base:
             error_message = traceback_error() + '\n\n' + str(e)
             if not self.stream and isinstance(response, str):
                 error_message += '\n\n' + response
+            # Rotate to the next API key when the service rate limits the
+            # current one; the rotated key remains valid for later use.
+            if self.is_rate_limited(error_message) and self.rotate_api_key():
+                log.debug('Rate limited; rotated to the next API key.')
+                return self.translate(content)
             # Swap a valid API key if necessary.
             if self.need_swap_api_key(error_message) and self.swap_api_key():
                 return self.translate(content)

@@ -142,6 +142,60 @@ class TestBase(unittest.TestCase):
         self.translator.api_keys = ['a', 'b']
         self.assertEqual('a', self.translator.get_api_key())
 
+    def test_rotate_api_key(self):
+        self.translator.need_api_key = True
+        self.translator.api_key = 'a'
+        self.translator.api_keys = ['b', 'c']
+
+        self.assertTrue(self.translator.rotate_api_key())
+        self.assertEqual('b', self.translator.api_key)
+        self.assertEqual(['c'], self.translator.api_keys)
+
+        self.assertTrue(self.translator.rotate_api_key())
+        self.assertEqual('c', self.translator.api_key)
+        self.assertEqual([], self.translator.api_keys)
+
+        # The rotated key is not marked bad; it works again once the rate
+        # limit window passes.
+        self.assertEqual([], self.translator.bad_api_keys)
+        self.assertFalse(self.translator.rotate_api_key())
+        self.assertEqual('c', self.translator.api_key)
+
+    def test_rotate_api_key_without_need_api_key(self):
+        self.translator.need_api_key = False
+        self.translator.api_key = 'a'
+        self.translator.api_keys = ['b']
+        self.assertFalse(self.translator.rotate_api_key())
+        self.assertEqual('a', self.translator.api_key)
+
+    @patch(module_name + '.base.request')
+    def test_translate_rotate_api_keys_on_rate_limit(self, mock_request):
+        self.translator.api_key = 'a'
+        self.translator.api_keys = ['b', 'c']
+        mock_request.side_effect = [
+            Exception('HTTP Error 429: Too Many Requests'),
+            Exception('HTTP Error 429: Too Many Requests'),
+            '{"text": "你好世界"}']
+
+        self.assertEqual(
+            '{"text": "你好世界"}', self.translator.translate('Hello World'))
+        self.assertEqual('c', self.translator.api_key)
+        self.assertEqual(3, mock_request.call_count)
+        self.assertEqual([], self.translator.bad_api_keys)
+
+    @patch(module_name + '.base.request')
+    def test_translate_rate_limit_without_keys_left(self, mock_request):
+        self.translator.api_key = 'a'
+        self.translator.api_keys = []
+        mock_request.side_effect = [
+            Exception('HTTP Error 429: Too Many Requests')]
+
+        # A rate limited key is not swapped out as an invalid one.
+        self.assertRaises(
+            UnexpectedResult, self.translator.translate, 'Hello World')
+        self.assertEqual(1, mock_request.call_count)
+        self.assertEqual([], self.translator.bad_api_keys)
+
     def test_swap_api_key_in_bad_keys(self):
         self.translator.api_key = 'a'
         self.translator.bad_api_keys = []
