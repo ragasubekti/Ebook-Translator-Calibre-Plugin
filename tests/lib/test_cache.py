@@ -1,6 +1,68 @@
+import os
+import tempfile
 import unittest
+from unittest.mock import patch
 
-from ...lib.cache import Paragraph
+from ...lib.cache import Paragraph, default_cache_path
+
+module_name = 'calibre_plugins.ebook_translator.lib.cache'
+
+
+class TestDefaultCachePath(unittest.TestCase):
+    def test_is_persistent(self):
+        # Calibre uses a randomized temp directory for every launch, so the
+        # default cache path must never point to the temp directory.
+        with patch('%s.os.makedirs' % module_name):
+            path = default_cache_path()
+        self.assertFalse(path.startswith(tempfile.gettempdir() + os.sep))
+
+    @patch('%s.os.makedirs' % module_name)
+    @patch.dict('%s.os.environ' % module_name, {'XDG_CACHE_HOME': '/xdg'})
+    def test_linux_with_xdg_cache_home(self, mock_makedirs):
+        self.assertEqual(
+            os.path.join(
+                '/xdg', 'calibre-cache', 'plugins', 'ebook-translator'),
+            default_cache_path())
+
+    @patch('%s.os.makedirs' % module_name)
+    @patch.dict('%s.os.environ' % module_name, {}, clear=True)
+    def test_linux_without_xdg_cache_home(self, mock_makedirs):
+        self.assertEqual(
+            os.path.join(
+                os.path.expanduser('~'), '.cache', 'calibre-cache',
+                'plugins', 'ebook-translator'),
+            default_cache_path())
+
+    @patch('%s.os.makedirs' % module_name)
+    @patch('%s.sys' % module_name)
+    @patch.dict('%s.os.environ' % module_name, {'LOCALAPPDATA': 'local'})
+    def test_windows_with_localappdata(self, mock_sys, mock_makedirs):
+        mock_sys.platform = 'win32'
+        self.assertEqual(
+            os.path.join(
+                'local', 'calibre-cache', 'plugins', 'ebook-translator'),
+            default_cache_path())
+
+    @patch('%s.os.makedirs' % module_name)
+    @patch('%s.sys' % module_name)
+    @patch.dict('%s.os.environ' % module_name, {}, clear=True)
+    def test_windows_without_localappdata(self, mock_sys, mock_makedirs):
+        mock_sys.platform = 'win32'
+        self.assertEqual(
+            os.path.join(
+                os.path.expanduser('~'), 'AppData', 'Local', 'calibre-cache',
+                'plugins', 'ebook-translator'),
+            default_cache_path())
+
+    @patch('%s.os.makedirs' % module_name)
+    @patch('%s.sys' % module_name)
+    def test_macos(self, mock_sys, mock_makedirs):
+        mock_sys.platform = 'darwin'
+        self.assertEqual(
+            os.path.join(
+                os.path.expanduser('~'), 'Library', 'Caches',
+                'calibre-cache', 'plugins', 'ebook-translator'),
+            default_cache_path())
 
 
 class TestParagraph(unittest.TestCase):

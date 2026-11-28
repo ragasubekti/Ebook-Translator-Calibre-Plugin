@@ -5,7 +5,6 @@ import shutil
 import sqlite3
 import sys
 import os.path
-import tempfile
 from datetime import datetime
 from glob import glob
 
@@ -97,9 +96,17 @@ def default_cache_path():
                 'plugins',
                 'ebook-translator')
     else:
-        # For macOS and Linux, keep using temp directory
+        # Calibre uses a randomized temp directory for every launch, so the
+        # cache has to live in a persistent folder to survive restarts.
+        if sys.platform == 'darwin':
+            cache_root = os.path.join(
+                os.path.expanduser('~'), 'Library', 'Caches')
+        else:
+            cache_root = os.environ.get(
+                'XDG_CACHE_HOME',
+                os.path.join(os.path.expanduser('~'), '.cache'))
         path = os.path.join(
-            tempfile.gettempdir(), 'com.bookfere.Calibre.EbookTranslator')
+            cache_root, 'calibre-cache', 'plugins', 'ebook-translator')
 
     if not os.path.exists(path):
         os.makedirs(path, exist_ok=True)
