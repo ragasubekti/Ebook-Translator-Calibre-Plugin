@@ -267,6 +267,21 @@ class TranslationSetting(QDialog):
         merge_enabled.clicked.connect(
             lambda checked: self.config.update(merge_enabled=checked))
 
+        # Batch Translation
+        batch_group = QGroupBox(_('Batch Mode'))
+        batch_layout = QHBoxLayout(batch_group)
+        batch_layout.addWidget(QLabel(_('Retry times')))
+        self.batch_retry = QSpinBox()
+        self.batch_retry.setRange(0, 999)
+        batch_layout.addWidget(self.batch_retry)
+        batch_layout.addWidget(QLabel(_(
+            'Automatically retry the failed or unaligned paragraphs; the '
+            'book fails to output if any of them remain.')), 1)
+        layout.addWidget(batch_group)
+
+        self.disable_wheel_event(self.batch_retry)
+        self.batch_retry.setValue(self.config.get('batch_retry'))
+
         # Network Proxy
         proxy_group = QGroupBox(_('Network Proxy'))
         proxy_layout = QHBoxLayout()
@@ -1310,6 +1325,9 @@ class TranslationSetting(QDialog):
         # Merge length
         self.config.update(merge_length=self.merge_length.value())
         self.config.update(merge_tolerance=self.merge_tolerance.value())
+
+        # Batch mode retry
+        self.config.update(batch_retry=self.batch_retry.value())
 
         # Proxy setting
         proxy_setting = self.config.get('proxy_setting') or {}

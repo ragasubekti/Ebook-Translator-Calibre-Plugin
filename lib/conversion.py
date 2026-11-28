@@ -222,6 +222,8 @@ def convert_item(
     translation = get_translation(
         translator, lambda text, error=False: log.info(text))
     translation.set_batch(is_batch)
+    translation.set_retry(int(get_config().get('batch_retry') or 0))
+    translation.set_merge_tolerance(get_config().get('merge_tolerance'))
     translation.set_callback(cache.update_paragraph)
 
     debug_info = '{0}\n| Diagnosis Information\n{0}'.format(sep())

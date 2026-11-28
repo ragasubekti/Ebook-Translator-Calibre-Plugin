@@ -59,13 +59,17 @@ class Glossary:
 class ProgressBar:
     total = 0
     length = 0.0
-    step = 0
+    step = 1
 
     _count = 0
 
     def load(self, total):
         self.total = total
         self.step = 1.0 / total
+
+    def reset(self):
+        self._count = 0
+        self.length = 0.0
 
     @property
     def count(self):
@@ -81,6 +85,9 @@ class Translation:
 
         self.fresh = False
         self.batch = False
+        # Retry passes for failed or unaligned paragraphs in batch mode.
+        self.retry = 0
+        self.merge_tolerance = 10
         self.progress = dummy
         self.log = dummy
         self.streaming = dummy
@@ -96,6 +103,12 @@ class Translation:
 
     def set_batch(self, batch):
         self.batch = batch
+
+    def set_retry(self, retry):
+        self.retry = retry
+
+    def set_merge_tolerance(self, tolerance):
+        self.merge_tolerance = tolerance
 
     def set_progress(self, progress):
         self.progress = progress
@@ -215,6 +228,26 @@ class Translation:
                 message = _('Translation (Cached): {}')
             self.log(message.format(paragraph.translation.strip()))
 
+    def translate_paragraphs(self, paragraphs):
+        handler = Handler(
+            paragraphs, self.translator.concurrency_limit,
+            self.translate_paragraph, self.process_translation,
+            self.translator.request_interval)
+        handler.handle()
+
+    def check_failed(self, paragraphs):
+        """Collect the paragraphs that failed to translate or, when merging
+        is enabled, ended up misaligned with the original lines."""
+        failed = [
+            paragraph for paragraph in paragraphs
+            if not paragraph.translation]
+        if self.translator.merge_enabled:
+            failed += [
+                paragraph for paragraph in paragraphs
+                if paragraph.translation and not paragraph.is_alignment(
+                    self.translator.separator, self.merge_tolerance)]
+        return failed
+
     def handle(self, paragraphs=[]):
         start_time = time.time()
         char_count = 0
@@ -232,15 +265,33 @@ class Translation:
             raise Exception(_('There is no content need to translate.'))
         self.progress_bar.load(self.total)
 
-        handler = Handler(
-            paragraphs, self.translator.concurrency_limit,
-            self.translate_paragraph, self.process_translation,
-            self.translator.request_interval)
-        handler.handle()
+        self.translate_paragraphs(paragraphs)
+
+        if self.batch:
+            # Automatically retry the failed or unaligned paragraphs; the
+            # book fails to output as long as any of them remain, so the
+            # rest can be translated manually in the advanced mode, which
+            # restores what has been translated from the cache.
+            failed = self.check_failed(paragraphs)
+            retry = self.retry
+            while retry > 0 and failed and not self.need_stop():
+                retry -= 1
+                self.log(sep('┈'))
+                self.log(_('Retrying {} failed or unaligned paragraph(s)')
+                         .format(len(failed)))
+                for paragraph in failed:
+                    paragraph.error = None
+                    paragraph.translation = None
+                self.progress_bar.reset()
+                self.progress_bar.load(len(failed))
+                self.translate_paragraphs(failed)
+                failed = self.check_failed(failed)
+            if self.need_stop() or failed:
+                self.log(_('Failed or unaligned paragraph(s): {}')
+                         .format(len(failed)))
+                raise Exception(_('Translation failed.'))
 
         self.log(sep())
-        if self.batch and self.need_stop():
-            raise Exception(_('Translation failed.'))
         consuming = round((time.time() - start_time) / 60, 2)
         self.log(_('Time consuming: {} minutes').format(consuming))
         self.log(_('Translation completed.'))

@@ -2,6 +2,7 @@ import unittest
 from unittest.mock import patch, Mock, call
 
 from ...lib.utils import dummy
+from ...lib.cache import Paragraph
 from ...lib.translation import Glossary, ProgressBar, Translation
 from ...lib.exception import TranslationCanceled, TranslationFailed
 from ...engines.base import Base
@@ -84,6 +85,16 @@ class TestProgressBar(unittest.TestCase):
             with self.subTest(count=count):
                 self.assertEqual(count, progress_bar.count)
         self.assertEqual(1.0, round(progress_bar.length, 8))
+
+    def test_reset(self):
+        progress_bar = ProgressBar()
+        progress_bar.load(100)
+        for count in range(1, 11):
+            progress_bar.count
+        progress_bar.reset()
+        self.assertEqual(0, progress_bar._count)
+        self.assertEqual(0.0, progress_bar.length)
+        self.assertEqual(100, progress_bar.total)
 
 
 class TestTranslation(unittest.TestCase):
@@ -330,3 +341,91 @@ class TestTranslation(unittest.TestCase):
         self.translation.translate_paragraph(self.paragraph)
 
         self.paragraph.do_aligment.assert_called_once_with('\n\n')
+
+
+class TestBatchHandle(unittest.TestCase):
+    def setUp(self):
+        self.translator = Mock()
+        self.translator.max_error_count = 10
+        self.translator.merge_enabled = False
+        self.translator.concurrency_limit = 1
+        self.translator.request_interval = 0
+        self.translation = Translation(self.translator, Mock())
+        self.translation.set_batch(True)
+        self.translation.set_retry(2)
+        self.passes = []
+
+        def translate_paragraphs(paragraphs):
+            self.passes.append(list(paragraphs))
+            if len(self.passes) == 1:
+                # Simulate a partial failure in the first pass.
+                for paragraph in paragraphs[:-1]:
+                    paragraph.translation = 'A'
+            else:
+                # The retry passes translate everything they receive.
+                for paragraph in paragraphs:
+                    paragraph.translation = 'A'
+        self.translation.translate_paragraphs = translate_paragraphs
+
+    def make_paragraph(self, original='a', translation=None):
+        paragraph = Paragraph(0, 'md5', '<p>a</p>', original)
+        paragraph.translation = translation
+        return paragraph
+
+    def test_retries_failed_paragraphs(self):
+        paragraphs = [self.make_paragraph() for _ in range(3)]
+
+        self.translation.handle(paragraphs)
+
+        self.assertEqual(2, len(self.passes))
+        self.assertEqual(3, len(self.passes[0]))
+        self.assertEqual(1, len(self.passes[1]))
+        self.assertEqual('A', paragraphs[2].translation)
+
+    def test_raises_when_failures_remain(self):
+        def translate_nothing(paragraphs):
+            self.passes.append(list(paragraphs))
+        self.translation.translate_paragraphs = translate_nothing
+        paragraphs = [self.make_paragraph() for _ in range(2)]
+
+        with self.assertRaises(Exception) as cm:
+            self.translation.handle(paragraphs)
+
+        self.assertEqual('Translation failed.', str(cm.exception))
+        # The first pass plus two retry passes.
+        self.assertEqual(3, len(self.passes))
+        self.assertIsNone(paragraphs[0].translation)
+
+    def test_unaligned_paragraph_fails_without_retry(self):
+        self.translation.set_retry(0)
+        self.translator.merge_enabled = True
+        self.translator.separator = '\n\n'
+        paragraphs = [self.make_paragraph(
+            original='a\n\nb', translation='A')]
+
+        with self.assertRaises(Exception) as cm:
+            self.translation.handle(paragraphs)
+
+        self.assertEqual('Translation failed.', str(cm.exception))
+        self.assertEqual(1, len(self.passes))
+
+    def test_aligned_paragraphs_pass(self):
+        self.translator.merge_enabled = True
+        self.translator.separator = '\n\n'
+        paragraphs = [self.make_paragraph(
+            original='a\n\nb', translation='A\n\nB')]
+
+        self.translation.handle(paragraphs)
+
+        self.assertEqual(1, len(self.passes))
+
+    def test_non_batch_ignores_failures(self):
+        def translate_nothing(paragraphs):
+            self.passes.append(list(paragraphs))
+        self.translation.translate_paragraphs = translate_nothing
+        self.translation.set_batch(False)
+        paragraphs = [self.make_paragraph() for _ in range(2)]
+
+        self.translation.handle(paragraphs)
+
+        self.assertEqual(1, len(self.passes))

@@ -44,6 +44,7 @@ class TestFunction(unittest.TestCase):
             'merge_enabled': False,
             'merge_length': 1800,
             'merge_tolerance': 10,
+            'batch_retry': 1,
             'ebook_metadata': {},
             'search_paths': [],
         }
